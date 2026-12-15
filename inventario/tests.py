@@ -456,7 +456,6 @@ class InventarioFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="nav-wifi"')
         self.assertTemplateUsed(response, 'administrador/base_admin.html')
-        self.assertTemplateUsed(response, 'administrador/_admin_head_wifi.html')
         self.assertTemplateUsed(response, 'administrador/_admin_content_wifi.html')
         self.assertContains(response, '#admin-sidebar nav a{')
         self.assertContains(response, '#admin-sidebar nav a i{width:1rem;text-align:center;flex-shrink:0;line-height:1.25rem}')

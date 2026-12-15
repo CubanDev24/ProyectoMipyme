@@ -6,7 +6,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-user-gear',
         'admin_badge_text': 'Administrador',
         'admin_clock_id': '',
-        'admin_head_template': 'administrador/_admin_head_reports.html',
         'admin_content_template': 'administrador/_admin_content_reports.html',
     },
     'users': {
@@ -16,7 +15,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-user-shield',
         'admin_badge_text': 'Acceso del equipo',
         'admin_clock_id': 'users-clock',
-        'admin_head_template': 'administrador/_admin_head_users.html',
         'admin_content_template': 'administrador/_admin_content_users.html',
     },
     'history': {
@@ -26,7 +24,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-box-archive',
         'admin_badge_text': 'Archivo histórico',
         'admin_clock_id': 'history-clock',
-        'admin_head_template': 'administrador/_admin_head_history.html',
         'admin_content_template': 'administrador/_admin_content_history.html',
     },
     'turn_detail': {
@@ -36,7 +33,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-user-shield',
         'admin_badge_text': 'Administrador',
         'admin_clock_id': 'clock-display',
-        'admin_head_template': 'administrador/_admin_head_turn_detail.html',
         'admin_content_template': 'administrador/_admin_content_turn_detail.html',
         'admin_load_main_css': True,
     },
@@ -47,7 +43,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-user-shield',
         'admin_badge_text': 'Administrador',
         'admin_clock_id': 'reports-clock',
-        'admin_head_template': 'administrador/_admin_head_dashboard.html',
         'admin_content_template': 'administrador/_admin_content_dashboard.html',
         'admin_load_main_css': True,
     },
@@ -58,7 +53,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-qrcode',
         'admin_badge_text': 'Conexión del local',
         'admin_clock_id': 'reports-clock',
-        'admin_head_template': 'administrador/_admin_head_wifi.html',
         'admin_content_template': 'administrador/_admin_content_wifi.html',
     },
     'carta': {
@@ -68,7 +62,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-eye',
         'admin_badge_text': 'Vista para clientes',
         'admin_clock_id': 'clock',
-        'admin_head_template': 'administrador/_admin_head_carta.html',
         'admin_content_template': 'administrador/_admin_content_carta.html',
     },
     'configuracion': {
@@ -78,7 +71,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-circle-check',
         'admin_badge_text': 'Sistema activo',
         'admin_clock_id': 'clock-display',
-        'admin_head_template': 'administrador/_admin_head_configuracion.html',
         'admin_content_template': 'administrador/_admin_content_configuracion.html',
         'admin_load_main_css': True,
     },
@@ -89,7 +81,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-circle-check',
         'admin_badge_text': 'Sistema activo',
         'admin_clock_id': 'clock-display',
-        'admin_head_template': 'administrador/_admin_head_cocina.html',
         'admin_content_template': 'administrador/_admin_content_cocina.html',
         'admin_load_main_css': True,
     },
@@ -100,7 +91,6 @@ ADMIN_PAGE_LAYOUTS = {
         'admin_badge_icon': 'fa-circle-check',
         'admin_badge_text': 'Sistema activo',
         'admin_clock_id': 'clock-display',
-        'admin_head_template': 'administrador/_admin_head_cocina.html',
         'admin_content_template': 'administrador/_admin_content_cocina.html',
         'admin_load_main_css': True,
     },
@@ -118,7 +108,6 @@ def admin_page_context(page, **extra):
     layout = ADMIN_PAGE_LAYOUTS[page].copy()
     if page == 'admin':
         layout.update({
-            'admin_head_template': 'administrador/_admin_head_management.html',
             'admin_content_template': 'administrador/_admin_content_management.html',
             'admin_clock_id': 'clock-display',
             'admin_load_main_css': True,
