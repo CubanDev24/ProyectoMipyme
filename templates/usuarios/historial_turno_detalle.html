@@ -231,6 +231,8 @@
       </div>
       {% if request.user.role == 'cajera' %}
       {% include "usuarios/_cajera_sidebar_nav.html" with seccion_activa="historial" %}
+      {% elif request.user.role == 'directivo' %}
+      {% include "usuarios/_directivo_sidebar_nav.html" with seccion_activa="historial" %}
       {% else %}
       {% include "usuarios/_admin_sidebar_nav.html" with seccion_activa="historial" %}
       {% endif %}
@@ -246,7 +248,7 @@
   <main class="flex-1 flex flex-col h-screen overflow-hidden">
     <header class="h-16 border-b border-slate-800 bg-slate-950/60 backdrop-blur px-6 flex items-center justify-between shrink-0">
       <div class="flex items-center gap-4">
-        {% if request.user.role == 'administrador' or request.user.role == 'cajera' %}
+        {% if request.user.role == 'administrador' or request.user.role == 'cajera' or request.user.role == 'directivo' %}
         <a href="{% url 'usuarios:historial_turnos' %}" class="text-slate-400 hover:text-white transition-colors mr-1" title="Volver al historial">
         {% else %}
         <a href="{% url 'usuarios:dashboard' %}" class="text-slate-400 hover:text-white transition-colors mr-1" title="Volver al turno actual">

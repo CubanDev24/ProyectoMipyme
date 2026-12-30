@@ -1,0 +1,38 @@
+{% extends "inventario/almacen_base.html" %}
+{% load l10n %}
+{% block title %}Historial de entradas - Almacén central{% endblock %}
+{% block header_title %}Historial de entradas{% endblock %}
+{% block page_kicker %}Trazabilidad{% endblock %}
+{% block page_heading %}Historial de entradas y movimientos{% endblock %}
+{% block page_description %}Consulta las recepciones, los traspasos y los demás movimientos registrados en los inventarios.{% endblock %}
+{% block page_content %}
+<section class="admin-card inventario-panel inventory-entry-card" id="movimientos-almacen" aria-labelledby="movimientos-almacen-heading">
+  <div class="turn-card-heading">
+    <div class="turn-section-icon" aria-hidden="true"><i class="fa-solid fa-arrow-right-arrow-left"></i></div>
+    <div><p class="panel-kicker">Historial</p><h2 id="movimientos-almacen-heading">Entradas y movimientos</h2></div>
+    <span class="admin-section-count">{{ movimientos.paginator.count }} movimientos</span>
+  </div>
+  <div class="admin-table-wrap">
+    <table class="admin-table inventario-table">
+      <thead><tr><th>Fecha y hora</th><th>Ubicación</th><th>Destino local</th><th>Producto</th><th>Movimiento</th><th>Cantidad</th><th>Existencia anterior</th><th>Existencia posterior</th><th>Responsable</th><th>Motivo / referencia</th></tr></thead>
+      <tbody>
+        {% for movimiento in movimientos %}
+        <tr>
+          <td>{{ movimiento.creado_en|date:'d/m/Y H:i' }}</td>
+          <td>{{ movimiento.get_ubicacion_display }}</td>
+          <td>{{ movimiento.get_tipo_inventario_display|default:"—" }}</td>
+          <td><strong>{{ movimiento.producto_nombre }}</strong><small>{{ movimiento.unidad }}</small></td>
+          <td>{{ movimiento.get_tipo_display }}</td>
+          <td>{{ movimiento.cantidad|unlocalize }} {{ movimiento.unidad }}</td>
+          <td>{{ movimiento.stock_anterior|unlocalize }} {{ movimiento.unidad }}</td>
+          <td><strong>{{ movimiento.stock_posterior|unlocalize }} {{ movimiento.unidad }}</strong></td>
+          <td>{{ movimiento.responsable_nombre }}</td>
+          <td>{{ movimiento.motivo|default:'—' }}</td>
+        </tr>
+        {% empty %}<tr><td colspan="10" class="admin-empty">Todavía no hay movimientos registrados.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'includes/pagination.html' with page_obj=movimientos page_parameter='movimientos_page' pagination_query=movimientos_pagination_query pagination_anchor=movimientos_pagination_anchor %}
+</section>
+{% endblock %}

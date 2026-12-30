@@ -1,7 +1,7 @@
 {% load l10n %}
 <section class="admin-card inventario-panel" id="inventario-{{ area.tipo }}">
   <div class="turn-card-heading"><div class="turn-section-icon"><i class="fa-solid fa-boxes-stacked"></i></div><div><p class="panel-kicker">Control de existencias</p><h2>Inventario de {{ area.nombre }}</h2></div><span class="admin-section-count">{{ area.insumos.paginator.count }} productos</span></div>
-  <p class="admin-hint">Gestiona existencias, costos, precios y movimientos de {{ area.nombre|lower }}. Las salidas por pedidos se registran automáticamente.</p>
+  <p class="admin-hint">Gestiona productos, costos y precios de {{ area.nombre|lower }}. Las recepciones y traspasos se realizan desde Almacén; las correcciones administrativas quedan auditadas. Las salidas por pedidos se registran automáticamente.</p>
 
   <form method="post" action="{% url 'inventario:insumo_crear' %}" class="inventario-create-form">
     {% csrf_token %}
@@ -11,7 +11,7 @@
     <select name="unidad" class="admin-input"><option value="unidad">Unidad</option><option value="kg">Kilogramo</option><option value="g">Gramo</option><option value="l">Litro</option><option value="ml">Mililitro</option></select>
     <input type="number" step="0.01" min="0" max="999999.99" name="costo" placeholder="Costo" class="admin-input">
     {% if area.tipo == 'restaurante' %}<input type="number" step="0.01" min="0" max="999999.99" name="precio" placeholder="Precio venta" class="admin-input">{% else %}<input type="hidden" name="precio" value="0">{% endif %}
-    <input type="number" step="0.001" min="0" max="99999999.999" name="stock_actual" placeholder="Existencia" class="admin-input">
+    <input type="number" step="0.001" min="0" max="99999999.999" name="stock_actual" placeholder="Existencia local inicial" class="admin-input">
     <input type="number" step="0.001" min="0" max="99999999.999" name="stock_minimo" placeholder="Mínimo" class="admin-input">
     <input type="number" step="0.001" min="0" max="999999999.999" name="stock_maximo" placeholder="Máximo" class="admin-input">
     <button type="submit" class="btn btn-primary"><i class="fa-solid fa-plus"></i> Agregar a {{ area.nombre }}</button>
@@ -23,7 +23,7 @@
   </div>
   <div class="admin-table-wrap">
     <table class="admin-table inventario-table">
-      <thead><tr><th>Producto</th><th>Categoría</th><th>Unidad</th><th>Costo</th>{% if area.tipo == 'restaurante' %}<th>Precio</th>{% endif %}<th>Existencia</th><th>Mínimo</th><th>Máximo</th><th>Estado</th><th>Activo</th><th>Acciones</th></tr></thead>
+      <thead><tr><th>Producto</th><th>Categoría</th><th>Unidad</th><th>Costo</th>{% if area.tipo == 'restaurante' %}<th>Precio</th>{% endif %}<th>Existencia local</th><th>Mínimo</th><th>Máximo</th><th>Estado</th><th>Activo</th><th>Acciones</th></tr></thead>
       <tbody>
         {% for i in area.insumos %}
         <tr data-inventario-row data-search="{{ i.nombre|lower }} {{ i.categoria_inventario.nombre|default:'sin categoría'|lower }}" data-stock-state="{% if i.stock_bajo %}bajo{% else %}normal{% endif %}">

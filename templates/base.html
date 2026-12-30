@@ -28,8 +28,15 @@
           <a href="{% url 'pedidos:cocina' %}" class="topbar-link {% block nav_cocina %}{% endblock %}">Cocina</a>
         {% elif user.role == 'cajera' %}
           <a href="{% url 'pedidos:caja' %}" class="topbar-link {% block nav_caja %}{% endblock %}">Caja</a>
+        {% elif user.role == 'almacen' %}
+          <a href="{% url 'inventario:almacen' %}" class="topbar-link">Almacén</a>
+        {% elif user.role == 'directivo' %}
+          <a href="{% url 'usuarios:reportes' %}" class="topbar-link">Rendimiento</a>
+          <a href="{% url 'usuarios:dashboard' %}" class="topbar-link">Turno</a>
+          <a href="{% url 'carta:directivo' %}" class="topbar-link">Carta publicada</a>
         {% elif user.role == 'administrador' %}
           <a href="{% url 'inventario:administrador' %}" class="topbar-link {% block nav_administrador %}{% endblock %}">Administrador</a>
+          <a href="{% url 'inventario:almacen' %}" class="topbar-link">Almacén</a>
           <a href="{% url 'usuarios:dashboard' %}" class="topbar-link">Turno</a>
         {% endif %}
 

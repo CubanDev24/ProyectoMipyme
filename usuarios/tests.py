@@ -7,7 +7,7 @@ from django.test import Client, RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from inventario.models import Insumo, MovimientoInventario
+from inventario.models import Insumo, MovimientoInventario, RecetaItem
 from carta.models import Categoria, Plato
 from pedidos.models import Factura, ItemPedido, Mesa, Pedido, RechazoItemPedido
 from usuarios.models import ProductoIPVTurno, Usuario, Notificacion, Turno, configurar_turno, get_turno_abierto, registrar_inicio_turno, cerrar_turno, mesas_del_turno
@@ -28,6 +28,13 @@ class UsuarioTurnoTests(TestCase):
         self.cajera = Usuario.objects.create_user(
             username='cajera1', password='123456', role='cajera'
         )
+        self.almacen = Usuario.objects.create_user(
+            username='almacen1', password='123456', role='almacen'
+        )
+        self.directivo = Usuario.objects.create_user(
+            username='presidencia', password='presidencia',
+            first_name='Deivid', last_name='Gonzalez', role='directivo',
+        )
 
     def test_registrar_inicio_turno_agrega_usuario_al_turno_actual(self):
         turno = registrar_inicio_turno(self.mesera)
@@ -35,6 +42,123 @@ class UsuarioTurnoTests(TestCase):
         self.assertIsNotNone(turno)
         self.assertEqual(turno.usuarios.count(), 1)
         self.assertIn(self.mesera, turno.usuarios.all())
+
+    def test_usuario_almacen_no_se_agrega_a_un_turno(self):
+        turno_abierto = Turno.objects.create(fecha=timezone.localdate(), estado='abierto')
+
+        resultado = registrar_inicio_turno(self.almacen)
+
+        self.assertIsNone(resultado)
+        self.assertNotIn(self.almacen, turno_abierto.usuarios.all())
+        self.almacen.refresh_from_db()
+        self.assertIsNone(self.almacen.ultimo_login_turno)
+
+    def test_login_de_almacen_va_a_su_panel_y_no_lo_agrega_al_turno(self):
+        turno = Turno.objects.create(fecha=timezone.localdate(), estado='abierto')
+
+        response = self.client.post(reverse('usuarios:login'), {
+            'username': self.almacen.username,
+            'password': '123456',
+        })
+
+        self.assertRedirects(response, reverse('inventario:almacen'))
+        self.assertNotIn(self.almacen, turno.usuarios.all())
+        self.almacen.refresh_from_db()
+        self.assertIsNone(self.almacen.ultimo_login_turno)
+
+    def test_login_de_directivo_abre_reportes_y_no_lo_agrega_al_turno(self):
+        turno = Turno.objects.create(fecha=timezone.localdate(), estado='abierto')
+
+        response = self.client.post(reverse('usuarios:login'), {
+            'username': self.directivo.username,
+            'password': 'presidencia',
+        })
+
+        self.assertRedirects(response, reverse('usuarios:reportes'))
+        self.assertNotIn(self.directivo, turno.usuarios.all())
+        self.directivo.refresh_from_db()
+        self.assertIsNone(self.directivo.ultimo_login_turno)
+
+    def test_directivo_consulta_informacion_sin_permisos_de_escritura(self):
+        turno = Turno.objects.create(fecha=timezone.localdate(), estado='abierto')
+        insumo = Insumo.objects.create(
+            nombre='Harina consulta directivo',
+            tipo_inventario='cocina',
+            stock_almacen=Decimal('12'),
+            stock_actual=Decimal('4'),
+        )
+        insumo_restaurante = Insumo.objects.create(
+            nombre='Agua consulta directivo',
+            tipo_inventario='restaurante',
+            stock_almacen=Decimal('24'),
+            stock_actual=Decimal('8'),
+        )
+        categoria = Categoria.objects.create(nombre='Carta consulta directivo')
+        plato = Plato.objects.create(
+            categoria=categoria,
+            nombre='Plato IPV consulta directivo',
+            precio=Decimal('20'),
+        )
+        RecetaItem.objects.create(plato=plato, insumo=insumo, cantidad=Decimal('1'))
+        self.client.force_login(self.directivo)
+
+        dashboard = self.client.get(reverse('usuarios:dashboard'))
+        self.assertEqual(dashboard.status_code, 200)
+        for enlace in (
+            reverse('usuarios:reportes'),
+            f'{reverse("inventario:almacen")}?vista=general',
+            reverse('usuarios:dashboard'),
+            reverse('carta:directivo'),
+            reverse('usuarios:historial_turnos'),
+        ):
+            self.assertContains(dashboard, enlace)
+        self.assertContains(dashboard, 'Ventas totales')
+        self.assertNotContains(dashboard, reverse('usuarios:configurar_ipv_turno'))
+        self.assertFalse(ProductoIPVTurno.objects.filter(turno=turno).exists())
+
+        reportes = self.client.get(reverse('usuarios:reportes'))
+        self.assertEqual(reportes.status_code, 200)
+        almacen = self.client.get(reverse('inventario:almacen'))
+        self.assertEqual(almacen.status_code, 200)
+        self.assertContains(almacen, insumo.nombre)
+        self.assertContains(almacen, insumo_restaurante.nombre)
+        self.assertContains(almacen, '12.000')
+        self.assertContains(almacen, '24.000')
+        self.assertContains(almacen, 'Cocina y Restaurante')
+        self.assertNotContains(almacen, 'warehouse-action-form')
+
+        almacen_restaurante = self.client.get(
+            reverse('inventario:almacen'),
+            {'tipo': 'restaurante'},
+        )
+        self.assertContains(almacen_restaurante, insumo_restaurante.nombre)
+        self.assertNotContains(almacen_restaurante, insumo.nombre)
+
+        respuesta_inventario = self.client.post(reverse('inventario:almacen'), {
+            'vista': 'general',
+            'insumo_id': insumo.pk,
+            'operacion': 'recepcion',
+            'cantidad': '3',
+        })
+        self.assertRedirects(
+            respuesta_inventario,
+            f'{reverse("inventario:almacen")}?vista=general',
+        )
+        insumo.refresh_from_db()
+        self.assertEqual(insumo.stock_almacen, Decimal('12'))
+
+        detalle = self.client.get(reverse('usuarios:historial_turno_detalle', args=[turno.pk]))
+        self.assertEqual(detalle.status_code, 200)
+        ipv = self.client.get(reverse('usuarios:ipv_turno', args=[turno.pk]))
+        self.assertEqual(ipv.status_code, 200)
+        self.assertFalse(ProductoIPVTurno.objects.filter(turno=turno).exists())
+        configuracion_ipv = self.client.post(
+            reverse('usuarios:configurar_ipv_turno'),
+            {'fondo_inicial_cup': '100'},
+        )
+        self.assertEqual(configuracion_ipv.status_code, 403)
+        turno.refresh_from_db()
+        self.assertEqual(turno.fondo_inicial_cup, Decimal('0'))
 
     def test_administrador_abre_el_turno_del_dia_expresamente(self):
         self.client.force_login(self.admin)
@@ -98,6 +222,7 @@ class UsuarioTurnoTests(TestCase):
         self.assertContains(response, 'name="fondo_inicial_cup"')
         self.assertContains(response, 'Detalle del turno actual')
         self.assertContains(response, f'href="{reverse("inventario:administrador")}#wifi"')
+        self.assertNotContains(response, f'href="{reverse("inventario:almacen")}"')
         self.assertEqual(list(response.context['facturas_turno']), [factura_turno])
         self.assertContains(response, f'Factura #{factura_turno.pk}')
         self.assertContains(response, 'Plato de prueba')
@@ -377,19 +502,14 @@ class UsuarioTurnoTests(TestCase):
         self.assertContains(response, 'aria-label="Cerrar sesión"')
         self.assertNotContains(response, 'responsive-sidebar.js')
 
-    def test_dashboard_de_cajera_incluye_entrada_al_almacen_en_el_sidebar(self):
+    def test_dashboard_de_cajera_no_ofrece_entradas_de_inventario(self):
         self.client.force_login(self.cajera)
 
         response = self.client.get(reverse('usuarios:dashboard'))
 
         self.assertEqual(response.status_code, 200)
-        html = response.content.decode()
-        enlace_carta = html.index(f'href="{reverse("inventario:carta_cajera")}"')
-        enlace_almacen = html.index(
-            f'href="{reverse("inventario:entrada_almacen_cajera")}"'
-        )
-        self.assertLess(enlace_carta, enlace_almacen)
-        self.assertContains(response, 'Entrada al almacén')
+        self.assertContains(response, f'href="{reverse("inventario:carta_cajera")}"')
+        self.assertNotContains(response, f'href="{reverse("inventario:entrada_almacen_cajera")}"')
 
     def test_dashboard_admin_sin_turno_muestra_fecha_apertura_y_turno_anterior(self):
         turno_anterior = Turno.objects.create(
@@ -1331,7 +1451,7 @@ class UsuarioTurnoTests(TestCase):
             reverse('usuarios:historial_turno_detalle', args=[turno_cerrado.pk])
         )
         self.assertEqual(response_detalle.status_code, 200)
-        self.assertContains(
+        self.assertNotContains(
             response_detalle,
             f'href="{reverse("inventario:entrada_almacen_cajera")}"',
         )

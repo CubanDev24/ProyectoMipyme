@@ -18,6 +18,59 @@ que tienen pedidos actuales. Genera tres días históricos cerrados, con seis
 facturas por día, y un turno actual abierto. Revisa el alcance con `--dry-run`
 antes de confirmar.
 
+> **Importante:** `cargar_datos_demo --confirm` es solo para una base de datos
+> desechable de demostración. No lo ejecutes en el servidor ni en una base con
+> datos reales. Para una instalación nueva puedes omitir ambos comandos de demo.
+
+## Actualizar el servidor conservando los datos
+
+La configuración actual usa SQLite en `db.sqlite3`, dentro de la carpeta del
+proyecto. Ese archivo y `media/` están excluidos de Git: contienen, respectivamente,
+los registros de la aplicación y las imágenes subidas. Al actualizar, conserva
+ambos. Si reemplazas toda la carpeta del proyecto, restaura esos archivos desde
+una copia de seguridad antes de iniciar la aplicación.
+
+1. Detén la aplicación para que SQLite no esté escribiendo y crea una copia de
+   seguridad de `db.sqlite3` y `media/` **fuera** de la carpeta que vas a actualizar.
+   Por ejemplo, en PowerShell, desde la carpeta del proyecto:
+
+   ```powershell
+   $backup = Join-Path (Split-Path (Get-Location) -Parent) ("respaldo-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+   New-Item -ItemType Directory -Path $backup
+   Copy-Item .\db.sqlite3 $backup
+   Copy-Item .\media (Join-Path $backup "media") -Recurse
+   ```
+
+   En Linux:
+
+   ```sh
+   backup="../respaldo-$(date +%Y%m%d-%H%M%S)"
+   mkdir -p "$backup"
+   cp -a db.sqlite3 "$backup/"
+   cp -a media "$backup/"
+   ```
+
+2. Copia/actualiza el código sin sustituir el `db.sqlite3`, `media/` ni la
+   configuración local del servidor. Instala las dependencias nuevas si las
+   hubiera y, desde la carpeta que contiene `manage.py`, ejecuta:
+
+   ```sh
+   python manage.py migrate
+   python manage.py check
+   ```
+
+   En el servidor no hace falta ejecutar `makemigrations`: usa los archivos de
+   migración incluidos con el código. Tampoco ejecutes `cargar_datos_demo`.
+3. Inicia de nuevo la aplicación y comprueba el acceso a los datos. Conserva la
+   copia de seguridad hasta confirmar que la actualización funciona.
+
+Las migraciones de Almacén agregan `stock_almacen` con valor inicial `0` para los
+insumos que ya existían; no crean copias de productos ni cambian su `stock_actual`,
+platos, recetas o categorías. Las migraciones de roles añaden opciones de acceso,
+sin reemplazar las cuentas existentes. Si se despliega una carpeta nueva con una
+base vacía en vez de conservar/restaurar la del servidor, la aplicación parecerá
+haber perdido los datos. Las imágenes guardadas requieren además conservar `media/`.
+
 La carta de demostración incluye energizantes, cervezas, licores, cocteles y
 postres. Sus existencias se gestionan en Restaurante y se descuentan mediante
 las recetas de cada producto vendido; los postres preparados se controlan por
@@ -35,7 +88,7 @@ python manage.py runserver 0.0.0.0:8000
 Por ejemplo: `http://192.168.1.20:8000/`. Desde allí se pueden imprimir los QR
 con el botón **Imprimir QR**.
 
-## URLs del sistema (sin autenticación)
+## URLs del sistema
 
 | URL | Sección | Quién la usa |
 |---|---|---|
@@ -45,6 +98,10 @@ con el botón **Imprimir QR**.
 | `/pedidos/caja/` | **Caja** | Verifica inventario, cobra y cierra cuentas |
 | `/mesa/<N>/` | **Cliente** | Ve carta, pide, solicita cuenta |
 | `/administrador/` | **Administrador** | Mesas del turno y sus QR, inventario, recetas y tasa de cambio |
+| `/reportes/` | **Administrador / Directivo** | Estadísticas generales de ventas y rendimiento |
+| `/administrador/almacen/` | **Almacén / Directivo** | Operaciones de almacén para Almacén; consulta de existencias para Directivo |
+| `/dashboard/` y `/turnos/historial/` | **Equipo autorizado / Directivo** | Resumen del turno y consulta de cierres |
+| `/carta/directivo/` | **Directivo** | Carta publicada en modo de solo lectura |
 | `/admin/` | Admin Django | Gestión de datos (opcional, mismo modelo) |
 
 ## Flujo completo
@@ -210,3 +267,11 @@ con el botón **Imprimir QR**.
 - La eliminación de guarniciones no está implementada; en su lugar, el administrador puede activar o desactivar si están disponibles para elegir.
 - El IPV incluye automáticamente todos los productos disponibles en la carta y actualiza las ventas y el importe acumulado durante el turno. Se quitaron las columnas de saldo inicial, entradas, disponible y saldo final; los rechazos se muestran en una tabla separada debajo del IPV.
 - En Estadísticas de Caja, la lista de salidas y existencias se puede filtrar automáticamente por nombre de producto mientras se escribe, ignorando mayúsculas y tildes.
+
+**29-12-2026 hecho por Deivid**
+- Se agregó el rol **Almacén**, con existencias centrales, registro de recepciones y traspasos a Cocina o Restaurante, y un historial auditable de movimientos.
+- Los traspasos actualizan el almacén central y el inventario de destino en una sola operación; el descuento local al servir pedidos conserva su flujo existente.
+- El panel de Almacén se separó en páginas para Cocina, Restaurante e Historial, con sidebar compartido, filtros automáticos y paginación de hasta 15 filas.
+- Se añadió protección contra reenvíos para evitar registrar dos veces una misma recepción o transferencia. Las pestañas abren desde el inicio de la página para mantener visible el sidebar.
+- Se agregó el rol **Directivo** con acceso de solo lectura a reportes, turnos, existencias y carta publicada.
+- La carta publicada del Directivo muestra imágenes en marcos uniformes sin deformarlas; las existencias reúnen Cocina y Restaurante en una sola vista con filtros por área.

@@ -1,4 +1,6 @@
 from decimal import Decimal
+import uuid
+
 from django.db import models
 from carta.models import Categoria, Plato
 from django.conf import settings
@@ -52,6 +54,7 @@ class Insumo(models.Model):
     )
     categoria = models.ForeignKey(Categoria, on_delete=models.SET_NULL, null=True, blank=True, related_name='insumos')
     unidad = models.CharField(max_length=10, choices=UNIDAD_CHOICES, default='unidad')
+    stock_almacen = models.DecimalField(max_digits=11, decimal_places=3, default=Decimal('0'))
     stock_actual = models.DecimalField(max_digits=11, decimal_places=3, default=Decimal('0'))
     stock_minimo = models.DecimalField(max_digits=11, decimal_places=3, default=Decimal('0'))
     stock_maximo = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal('0'))
@@ -80,6 +83,11 @@ class MovimientoInventario(models.Model):
         ('entrada', 'Entrada'),
         ('salida', 'Salida'),
         ('merma', 'Merma por rotura'),
+        ('ajuste', 'Corrección administrativa'),
+    ]
+    UBICACION_CHOICES = [
+        ('almacen', 'Almacén central'),
+        ('local', 'Inventario local'),
     ]
 
     insumo = models.ForeignKey(
@@ -98,6 +106,9 @@ class MovimientoInventario(models.Model):
     producto_nombre = models.CharField(max_length=150)
     categoria_nombre = models.CharField(max_length=150, blank=True, default='Sin categoría')
     tipo = models.CharField(max_length=10, choices=TIPO_CHOICES)
+    ubicacion = models.CharField(max_length=10, choices=UBICACION_CHOICES, default='local')
+    transferencia_id = models.UUIDField(null=True, blank=True, db_index=True)
+    solicitud_id = models.UUIDField(null=True, blank=True, unique=True)
     cantidad = models.DecimalField(max_digits=11, decimal_places=3)
     stock_anterior = models.DecimalField(max_digits=11, decimal_places=3)
     stock_posterior = models.DecimalField(max_digits=11, decimal_places=3)

@@ -1,10 +1,11 @@
 import json
 from decimal import Decimal, InvalidOperation
+from uuid import UUID, uuid4
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.core.paginator import Paginator
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
@@ -13,7 +14,11 @@ from django.views.decorators.http import require_POST
 from carta.models import Categoria, Plato
 from carta.qr import generar_qr_sistema, generar_qr_wifi
 from .models import CategoriaInventario, Guarnicion, GuarnicionRecetaItem, Insumo, MovimientoInventario, RecetaItem, TasaCambio
-from .services import receta_tiene_insumo_sin_stock
+from .services import (
+    receta_tiene_insumo_sin_stock,
+    registrar_entrada_almacen,
+    traspasar_desde_almacen,
+)
 from usuarios.models import ConfiguracionWifi
 
 
@@ -27,6 +32,10 @@ def _es_admin_o_cajera(user):
 
 def _es_cajera(user):
     return user.is_authenticated and user.role == 'cajera'
+
+
+def _es_admin_o_almacen(user):
+    return user.is_authenticated and user.role in ('administrador', 'almacen', 'directivo')
 
 
 def _url_gestion_carta(user):
@@ -303,8 +312,102 @@ def carta_cajera(request):
 
 
 @login_required
-@user_passes_test(_es_cajera)
-def entrada_almacen_cajera(request):
+@user_passes_test(_es_admin_o_almacen)
+def almacen(request):
+    es_directivo = request.user.role == 'directivo'
+    vista_activa = 'general' if es_directivo else request.POST.get(
+        'vista',
+        request.GET.get('vista', 'cocina'),
+    )
+    if not es_directivo and vista_activa not in {'cocina', 'restaurante', 'historial'}:
+        vista_activa = 'cocina'
+
+    if request.method == 'POST':
+        if request.user.role != 'almacen':
+            messages.error(request, 'Solo Almacén puede registrar recepciones y traspasos.')
+            return redirect(f'{reverse("inventario:almacen")}?vista={vista_activa}')
+
+        insumo_id = request.POST.get('insumo_id', '').strip()
+        cantidad = _to_decimal(request.POST.get('cantidad'))
+        motivo = request.POST.get('motivo', '').strip()
+        operacion = request.POST.get('operacion', '')
+        if not insumo_id.isdecimal():
+            messages.error(request, 'Selecciona un producto válido.')
+        elif operacion not in ('recepcion', 'traspaso'):
+            messages.error(request, 'Selecciona una operación válida.')
+        elif cantidad is None or cantidad <= 0 or not _decimal_fits_field(cantidad, 11, 3):
+            messages.error(request, 'Introduce una cantidad positiva de hasta tres decimales.')
+        elif len(motivo) > 200:
+            messages.error(request, 'El motivo o referencia no puede superar 200 caracteres.')
+        else:
+            try:
+                solicitud_id = UUID(request.POST.get('solicitud_id', ''))
+            except (ValueError, AttributeError):
+                messages.error(request, 'El formulario expiró o no es válido. Recarga la página e inténtalo de nuevo.')
+            else:
+                try:
+                    servicio = (
+                        registrar_entrada_almacen
+                        if operacion == 'recepcion'
+                        else traspasar_desde_almacen
+                    )
+                    insumo, registrada = servicio(
+                        int(insumo_id),
+                        cantidad,
+                        usuario=request.user,
+                        motivo=motivo,
+                        solicitud_id=solicitud_id,
+                    )
+                except ValueError as error:
+                    messages.error(request, str(error))
+                else:
+                    if not registrada:
+                        messages.warning(
+                            request,
+                            'Esta operación ya se había procesado y no se volvió a registrar.',
+                        )
+                    elif operacion == 'recepcion':
+                        messages.success(
+                            request,
+                            f'Recepción registrada para "{insumo.nombre}". Existencia central: '
+                            f'{insumo.stock_almacen} {insumo.unidad}.',
+                        )
+                    else:
+                        messages.success(
+                            request,
+                            f'Traspaso registrado para "{insumo.nombre}" al inventario de '
+                            f'{insumo.get_tipo_inventario_display()}.',
+                        )
+        return redirect(f'{reverse("inventario:almacen")}?vista={vista_activa}')
+
+    if es_directivo:
+        insumos = Insumo.objects.filter(activo=True).select_related(
+            'categoria_inventario',
+        )
+        producto_filtro = request.GET.get('producto', '').strip()
+        tipo_filtro = request.GET.get('tipo', '').strip()
+        tipos_validos = {tipo for tipo, _ in CategoriaInventario.TIPO_CHOICES}
+        if producto_filtro:
+            insumos = insumos.filter(nombre__icontains=producto_filtro)
+        if tipo_filtro == 'sin_clasificar':
+            insumos = insumos.filter(
+                Q(tipo_inventario__isnull=True) | Q(tipo_inventario=''),
+            )
+        elif tipo_filtro in tipos_validos:
+            insumos = insumos.filter(tipo_inventario=tipo_filtro)
+        else:
+            tipo_filtro = ''
+        insumos = Paginator(insumos.order_by('nombre', 'pk'), 15).get_page(
+            request.GET.get('page'),
+        )
+        return render(request, 'inventario/almacen_directivo.html', {
+            'vista_activa': vista_activa,
+            'insumos': insumos,
+            'producto_filtro': producto_filtro,
+            'tipo_filtro': tipo_filtro,
+            'pagination_query': _pagination_query(request, 'page'),
+        })
+
     inventarios = []
     for tipo, nombre in CategoriaInventario.TIPO_CHOICES:
         producto_filtro = request.GET.get(f'{tipo}_producto', '').strip()
@@ -327,6 +430,9 @@ def entrada_almacen_cajera(request):
             insumos.order_by('nombre', 'pk'),
             15,
         ).get_page(request.GET.get(page_parameter))
+        for insumo in insumos_paginados:
+            insumo.solicitud_recepcion_id = uuid4()
+            insumo.solicitud_traspaso_id = uuid4()
 
         otro_tipo = 'restaurante' if tipo == 'cocina' else 'cocina'
         filtros_preservados = [
@@ -365,53 +471,36 @@ def entrada_almacen_cajera(request):
             'limpiar_url': limpiar_url,
         })
 
-    if request.method == 'POST':
-        insumo_id = request.POST.get('insumo_id', '').strip()
-        cantidad = _to_decimal(request.POST.get('cantidad'))
-        motivo = request.POST.get('motivo', '').strip()
+    movimientos = Paginator(
+        MovimientoInventario.objects.select_related('insumo', 'usuario').order_by('-creado_en', '-pk'),
+        15,
+    ).get_page(request.GET.get('movimientos_page'))
 
-        if not insumo_id.isdecimal():
-            messages.error(request, 'Selecciona un producto válido.')
-        elif cantidad is None or cantidad <= 0 or not _decimal_fits_field(cantidad, 11, 3):
-            messages.error(request, 'Introduce una cantidad positiva de hasta tres decimales.')
-        elif len(motivo) > 200:
-            messages.error(request, 'El motivo o referencia no puede superar 200 caracteres.')
-        else:
-            with transaction.atomic():
-                insumo = Insumo.objects.select_for_update().filter(
-                    pk=int(insumo_id),
-                    activo=True,
-                    tipo_inventario__in=['cocina', 'restaurante'],
-                ).first()
-                if insumo is None:
-                    messages.error(request, 'El producto seleccionado no está activo o ya no existe.')
-                else:
-                    stock_anterior = insumo.stock_actual
-                    stock_posterior = stock_anterior + cantidad
-                    if not _decimal_fits_field(stock_posterior, 11, 3):
-                        messages.error(request, 'La cantidad supera el límite de existencia permitido.')
-                    else:
-                        insumo.stock_actual = stock_posterior
-                        insumo.save(update_fields=['stock_actual', 'actualizado_en'])
-                        from .services import _registrar_movimiento
-                        _registrar_movimiento(
-                            insumo,
-                            'entrada',
-                            cantidad,
-                            stock_anterior,
-                            stock_posterior,
-                            usuario=request.user,
-                            motivo=motivo or 'Entrada manual por Caja',
-                        )
-                        messages.success(
-                            request,
-                            f'Entrada registrada para "{insumo.nombre}". Existencia actual: {stock_posterior} {insumo.unidad}.',
-                        )
-        return redirect('inventario:entrada_almacen_cajera')
-
-    return render(request, 'inventario/entrada_almacen_cajera.html', {
+    plantillas_vista = {
+        'cocina': 'inventario/almacen_cocina.html',
+        'restaurante': 'inventario/almacen_restaurante.html',
+        'historial': 'inventario/almacen_historial.html',
+    }
+    inventario_activo = next(
+        (inventario for inventario in inventarios if inventario['tipo'] == vista_activa),
+        None,
+    )
+    return render(request, plantillas_vista[vista_activa], {
         'inventarios': inventarios,
+        'inventario_activo': inventario_activo,
+        'movimientos': movimientos,
+        'vista_activa': vista_activa,
+        'movimientos_pagination_query': _pagination_query(request, 'movimientos_page'),
+        'movimientos_pagination_anchor': '#movimientos-almacen',
     })
+
+
+@login_required
+def entrada_almacen_cajera(request):
+    if request.user.role not in ('administrador', 'almacen'):
+        messages.error(request, 'Las entradas y traspasos de inventario ahora se gestionan desde el rol Almacén.')
+        return redirect('usuarios:dashboard')
+    return redirect('inventario:almacen')
 
 
 @login_required
@@ -786,6 +875,7 @@ def plato_eliminar(request, pk):
 
 @login_required
 @user_passes_test(_es_admin)
+@transaction.atomic
 def insumo_crear(request):
     if request.method == 'POST':
         nombre = request.POST.get('nombre', '').strip()
@@ -841,8 +931,8 @@ def insumo_crear(request):
             if insumo.stock_actual > 0:
                 from .services import _registrar_movimiento
                 _registrar_movimiento(
-                    insumo, 'entrada', insumo.stock_actual, Decimal('0'), insumo.stock_actual,
-                    usuario=request.user, motivo='Inventario inicial',
+                    insumo, 'ajuste', insumo.stock_actual, Decimal('0'), insumo.stock_actual,
+                    usuario=request.user, motivo='Corrección administrativa inicial',
                 )
             messages.success(request, f'Producto "{nombre}" creado en {dict(CategoriaInventario.TIPO_CHOICES)[tipo_inventario]}.')
     return redirect(f"/administrador/#inventario-{request.POST.get('tipo_inventario', 'restaurante')}")
@@ -850,6 +940,7 @@ def insumo_crear(request):
 
 @login_required
 @user_passes_test(_es_admin)
+@transaction.atomic
 def insumo_editar(request, pk):
     insumo = get_object_or_404(Insumo, pk=pk)
     if request.method == 'POST':
@@ -924,15 +1015,14 @@ def insumo_editar(request, pk):
         insumo.save()
         if stock_actual is not None and stock_actual != stock_anterior:
             from .services import _registrar_movimiento
-            tipo = 'entrada' if stock_actual > stock_anterior else 'salida'
             _registrar_movimiento(
                 insumo,
-                tipo,
+                'ajuste',
                 abs(stock_actual - stock_anterior),
                 stock_anterior,
                 stock_actual,
                 usuario=request.user,
-                motivo='Ajuste manual del inventario',
+                motivo='Corrección administrativa desde edición de producto',
             )
         messages.success(request, f'Insumo "{insumo.nombre}" actualizado.')
         return redirect(f'/administrador/#inventario-{tipo_inventario}')
@@ -948,18 +1038,48 @@ def movimiento_crear(request):
         tipo = request.POST.get('tipo')
         cantidad = _to_decimal(request.POST.get('cantidad'))
         motivo = request.POST.get('motivo', '').strip()
-        if tipo not in dict(MovimientoInventario.TIPO_CHOICES) or cantidad is None or cantidad <= 0:
+        if tipo not in ('entrada', 'salida', 'merma') or cantidad is None or cantidad <= 0:
             messages.error(request, 'Selecciona un tipo y una cantidad válida.')
+        elif not _decimal_fits_field(cantidad, 11, 3):
+            messages.error(request, 'La cantidad debe tener hasta tres decimales y no superar el límite permitido.')
+        elif len(motivo) > 200:
+            messages.error(request, 'El motivo o referencia no puede superar 200 caracteres.')
         else:
-            stock_anterior = insumo.stock_actual
-            stock_posterior = stock_anterior + cantidad if tipo == 'entrada' else stock_anterior - cantidad
-            insumo.stock_actual = stock_posterior
-            insumo.save(update_fields=['stock_actual', 'actualizado_en'])
-            from .services import _registrar_movimiento
-            _registrar_movimiento(
-                insumo, tipo, cantidad, stock_anterior, stock_posterior,
-                usuario=request.user, motivo=motivo or 'Movimiento manual',
-            )
+            with transaction.atomic():
+                insumo = Insumo.objects.select_for_update().get(pk=insumo.pk)
+                stock_anterior = insumo.stock_actual
+                stock_posterior = stock_anterior + cantidad if tipo == 'entrada' else stock_anterior - cantidad
+                if not _decimal_fits_field(
+                    stock_posterior,
+                    11,
+                    3,
+                    allow_negative=True,
+                ):
+                    messages.error(request, 'La existencia resultante supera el límite permitido.')
+                    return redirect(
+                        f'/administrador/#inventario-{insumo.tipo_inventario}'
+                        if insumo.tipo_inventario
+                        else '/administrador/#movimientos-inventario'
+                    )
+                tipo_movimiento = 'merma' if tipo == 'merma' else 'ajuste'
+                direccion = '+' if tipo == 'entrada' else '-'
+                motivo_registrado = motivo or (
+                    'Movimiento manual' if tipo == 'merma' else 'Sin motivo indicado'
+                )
+                if tipo != 'merma':
+                    motivo_registrado = f'Corrección administrativa ({direccion}): {motivo_registrado}'
+                insumo.stock_actual = stock_posterior
+                insumo.save(update_fields=['stock_actual', 'actualizado_en'])
+                from .services import _registrar_movimiento
+                _registrar_movimiento(
+                    insumo,
+                    tipo_movimiento,
+                    cantidad,
+                    stock_anterior,
+                    stock_posterior,
+                    usuario=request.user,
+                    motivo=motivo_registrado,
+                )
             messages.success(request, f'Movimiento registrado para "{insumo.nombre}".')
     if insumo and insumo.tipo_inventario:
         return redirect(f'/administrador/#inventario-{insumo.tipo_inventario}')

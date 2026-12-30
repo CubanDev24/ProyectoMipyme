@@ -1,0 +1,65 @@
+{% load l10n %}
+<section class="admin-card inventario-panel inventory-entry-card" id="inventario-{{ inventario.tipo }}" aria-labelledby="inventario-{{ inventario.tipo }}-heading">
+  <div class="turn-card-heading">
+    <div class="turn-section-icon" aria-hidden="true"><i class="fa-solid fa-boxes-stacked"></i></div>
+    <div><p class="panel-kicker">Existencias por destino</p><h2 id="inventario-{{ inventario.tipo }}-heading">Inventario de {{ inventario.nombre }}</h2></div>
+    <span class="admin-section-count">{{ inventario.insumos.paginator.count }} productos</span>
+  </div>
+  <p id="inventario-{{ inventario.tipo }}-filter-status" class="inventory-ledger-meta" role="status" aria-live="polite"></p>
+  <form method="get" action="{% url 'inventario:almacen' %}#inventario-{{ inventario.tipo }}" class="inventario-toolbar" data-auto-filter>
+    <input type="hidden" name="vista" value="{{ vista_activa }}">
+    {% for filtro in inventario.filtros_preservados %}<input type="hidden" name="{{ filtro.nombre }}" value="{{ filtro.valor }}">{% endfor %}
+    <label class="inventario-search">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <span class="sr-only">Buscar producto en {{ inventario.nombre }}</span>
+      <input type="search" name="{{ inventario.tipo }}_producto" value="{{ inventario.producto_filtro }}" placeholder="Buscar producto">
+    </label>
+    <label class="sr-only" for="{{ inventario.tipo }}-categoria-filter">Filtrar por categoría</label>
+    <select id="{{ inventario.tipo }}-categoria-filter" name="{{ inventario.tipo }}_categoria" class="admin-input">
+      <option value="">Todas las categorías</option>
+      {% for categoria in inventario.categorias %}<option value="{{ categoria.pk }}" {% if inventario.categoria_filtro == categoria.pk|stringformat:"s" %}selected{% endif %}>{{ categoria.nombre }}</option>{% endfor %}
+    </select>
+    <a href="{{ inventario.limpiar_url }}" class="btn btn-outline btn-sm">Limpiar</a>
+  </form>
+  <div class="admin-table-wrap">
+    <table class="admin-table inventario-table">
+      <thead><tr><th>Producto</th><th>Categoría</th><th>Unidad</th><th>Almacén central</th><th>{{ inventario.nombre }}</th>{% if request.user.role == 'almacen' %}<th>Recepción al almacén</th><th>Traspaso al destino</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for insumo in inventario.insumos %}
+        <tr>
+          <td><strong>{{ insumo.nombre }}</strong></td>
+          <td>{{ insumo.categoria_inventario.nombre|default:"Sin categoría" }}</td>
+          <td>{{ insumo.get_unidad_display }}</td>
+          <td><strong>{{ insumo.stock_almacen|unlocalize }}</strong> <small>{{ insumo.unidad }}</small></td>
+          <td><strong>{{ insumo.stock_actual|unlocalize }}</strong> <small>{{ insumo.unidad }}</small></td>
+          {% if request.user.role == 'almacen' %}
+          <td>
+            <form id="recepcion-{{ inventario.tipo }}-{{ insumo.pk }}" method="post" class="warehouse-action-form">
+              {% csrf_token %}<input type="hidden" name="insumo_id" value="{{ insumo.pk }}"><input type="hidden" name="operacion" value="recepcion"><input type="hidden" name="solicitud_id" value="{{ insumo.solicitud_recepcion_id }}"><input type="hidden" name="vista" value="{{ vista_activa }}">
+              <label class="sr-only" for="cantidad-recepcion-{{ insumo.pk }}">Cantidad recibida de {{ insumo.nombre }}</label>
+              <input id="cantidad-recepcion-{{ insumo.pk }}" name="cantidad" class="admin-input-inline" type="number" min="0.001" max="99999999.999" step="0.001" inputmode="decimal" placeholder="Cantidad" required>
+              <label class="sr-only" for="motivo-recepcion-{{ insumo.pk }}">Referencia de recepción de {{ insumo.nombre }}</label>
+              <input id="motivo-recepcion-{{ insumo.pk }}" name="motivo" class="admin-input-inline" type="text" maxlength="200" placeholder="Factura / referencia">
+              <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus" aria-hidden="true"></i> Recibir</button>
+            </form>
+          </td>
+          <td>
+            <form id="traspaso-{{ inventario.tipo }}-{{ insumo.pk }}" method="post" class="warehouse-action-form">
+              {% csrf_token %}<input type="hidden" name="insumo_id" value="{{ insumo.pk }}"><input type="hidden" name="operacion" value="traspaso"><input type="hidden" name="solicitud_id" value="{{ insumo.solicitud_traspaso_id }}"><input type="hidden" name="vista" value="{{ vista_activa }}">
+              <label class="sr-only" for="cantidad-traspaso-{{ insumo.pk }}">Cantidad para traspasar de {{ insumo.nombre }}</label>
+              <input id="cantidad-traspaso-{{ insumo.pk }}" name="cantidad" class="admin-input-inline" type="number" min="0.001" max="99999999.999" step="0.001" inputmode="decimal" placeholder="Cantidad" required>
+              <label class="sr-only" for="motivo-traspaso-{{ insumo.pk }}">Motivo del traspaso de {{ insumo.nombre }}</label>
+              <input id="motivo-traspaso-{{ insumo.pk }}" name="motivo" class="admin-input-inline" type="text" maxlength="200" placeholder="Motivo / referencia">
+              <button type="submit" class="btn btn-outline btn-sm"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i> Traspasar</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="{% if request.user.role == 'almacen' %}7{% else %}5{% endif %}" class="admin-empty">No hay productos que coincidan con los filtros de {{ inventario.nombre }}.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'includes/pagination.html' with page_obj=inventario.insumos page_parameter=inventario.page_parameter pagination_query=inventario.pagination_query pagination_anchor=inventario.pagination_anchor %}
+</section>

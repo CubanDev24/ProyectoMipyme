@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+{% load static %}
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Almacén central - GourmetControl{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}?v=20261013">
+  <link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
+  <link rel="stylesheet" href="{% static 'vendor/fontawesome/css/all.min.css' %}">
+  <link rel="stylesheet" href="{% static 'css/main.css' %}?v=20261229-inventory-entry-spacing">
+  <script src="{% static 'js/responsive-sidebar.js' %}?v=20261001-sidebar-logout" defer></script>
+</head>
+<body class="inventory-entry-page bg-slate-900 text-slate-100 font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
+  {% if request.user.role == 'directivo' %}
+  <aside class="w-full md:w-20 lg:w-64 bg-slate-950 border-r border-slate-800 flex flex-col justify-between shrink-0">
+    <div>
+      <div class="p-4 lg:p-6 flex items-center gap-3 border-b border-slate-800/80">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-slate-950 text-xl" aria-hidden="true"><i class="fa-solid fa-utensils"></i></div>
+        <div class="hidden lg:block"><h1 class="font-bold text-lg text-white">GourmetControl</h1><span class="text-xs text-slate-400">Consulta estratégica</span></div>
+      </div>
+      <div class="p-4 border-b border-slate-800/50 hidden lg:block">
+        <p class="text-sm font-semibold text-white">{{ request.user.get_full_name|default:request.user.username }}</p>
+        <p class="text-xs text-emerald-400">{{ request.user.get_role_display }} · Activo</p>
+      </div>
+      {% include "usuarios/_directivo_sidebar_nav.html" with seccion_activa="almacen" %}
+    </div>
+    <div class="p-3 border-t border-slate-800/80">
+      <a href="{% url 'usuarios:logout' %}" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-rose-400 hover:bg-rose-500/10">
+        <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i><span class="hidden lg:inline">Cerrar sesión</span>
+      </a>
+    </div>
+  </aside>
+  {% else %}
+  {% include "inventario/_almacen_sidebar.html" %}
+  {% endif %}
+
+  <main class="flex-1 flex flex-col h-screen min-h-0 overflow-hidden">
+    <header class="h-16 border-b border-slate-800 bg-slate-950/60 px-6 flex items-center shrink-0">
+      <h2 class="text-lg font-bold text-white flex items-center gap-2"><i class="fa-solid fa-warehouse text-emerald-400" aria-hidden="true"></i> {% block header_title %}Almacén central{% endblock %}</h2>
+    </header>
+    <div class="flex-1 min-h-0 overflow-y-auto p-4 md:p-6">
+      <div class="w-full">
+        <div class="mb-6">
+          <p class="text-xs font-bold uppercase tracking-wider text-emerald-400">{% block page_kicker %}Existencias y trazabilidad{% endblock %}</p>
+          <h1 class="text-2xl font-bold text-white mt-1">{% block page_heading %}Almacén central{% endblock %}</h1>
+          <p class="text-sm text-slate-400 mt-2">{% block page_description %}Las recepciones aumentan el saldo central. Los traspasos descuentan Almacén y aumentan el inventario local en una sola operación.{% endblock %}</p>
+          {% if request.user.role == 'administrador' or request.user.role == 'directivo' %}<p class="text-xs text-amber-300 mt-2">Vista de consulta: las recepciones y los traspasos solo los registra el rol Almacén.</p>{% endif %}
+        </div>
+
+        {% if messages %}
+        <div class="space-y-2 mb-5" role="status" aria-live="polite">
+          {% for message in messages %}
+          <div class="rounded-lg border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-500/30 bg-rose-500/10 text-rose-200{% else %}border-emerald-500/30 bg-emerald-500/10 text-emerald-200{% endif %}">{{ message }}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% block page_content %}{% endblock %}
+      </div>
+    </div>
+  </main>
+  {% if request.user.role == 'almacen' %}
+  <script>
+    document.addEventListener('submit', event => {
+      const form = event.target;
+      if (!form.matches('.warehouse-action-form')) return;
+      if (form.dataset.submitting === 'true') {
+        event.preventDefault();
+        return;
+      }
+      form.dataset.submitting = 'true';
+      const button = form.querySelector('button[type="submit"]');
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Procesando...';
+      }
+    });
+
+    document.querySelectorAll('form[data-auto-filter]').forEach(form => {
+      const producto = form.querySelector('input[type="search"]');
+      const categoria = form.querySelector('select');
+      const seccion = form.closest('section');
+      const estado = seccion.querySelector('[role="status"]');
+      const tipo = seccion.id.replace('inventario-', '');
+      let temporizador;
+      let controlador;
+
+      async function actualizarTabla() {
+        const solicitud = new AbortController();
+        if (controlador) controlador.abort();
+        controlador = solicitud;
+        const url = new URL(form.action, window.location.href);
+        for (const [nombre, valor] of new FormData(form)) url.searchParams.set(nombre, valor);
+        url.searchParams.delete(`${tipo}_page`);
+        url.hash = '';
+        seccion.setAttribute('aria-busy', 'true');
+
+        try {
+          const response = await fetch(`${url.pathname}${url.search}`, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            signal: solicitud.signal,
+          });
+          if (!response.ok) throw new Error('No se pudieron actualizar los productos.');
+          const documento = new DOMParser().parseFromString(await response.text(), 'text/html');
+          if (controlador !== solicitud) return;
+          const actualizada = documento.getElementById(seccion.id);
+          const tbodyNuevo = actualizada && actualizada.querySelector('tbody');
+          const tbodyActual = seccion.querySelector('tbody');
+          if (!tbodyNuevo || !tbodyActual) throw new Error('La respuesta no tiene el formato esperado.');
+          tbodyActual.replaceWith(tbodyNuevo);
+          seccion.querySelector('.admin-section-count').textContent =
+            actualizada.querySelector('.admin-section-count').textContent;
+          const paginacion = seccion.querySelector('nav[aria-label="Paginación"]');
+          const paginacionNueva = actualizada.querySelector('nav[aria-label="Paginación"]');
+          if (paginacion && paginacionNueva) paginacion.replaceWith(paginacionNueva);
+          else if (paginacion) paginacion.remove();
+          else if (paginacionNueva) seccion.querySelector('.admin-table-wrap').after(paginacionNueva);
+          window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+        } catch (error) {
+          if (error.name !== 'AbortError' && controlador === solicitud) {
+            estado.textContent = error.message || 'No se pudieron actualizar los productos.';
+          }
+        } finally {
+          if (controlador === solicitud) seccion.removeAttribute('aria-busy');
+        }
+      }
+
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        window.clearTimeout(temporizador);
+        actualizarTabla();
+      });
+      producto.addEventListener('input', () => {
+        window.clearTimeout(temporizador);
+        temporizador = window.setTimeout(() => form.requestSubmit(), 300);
+      });
+      categoria.addEventListener('change', () => form.requestSubmit());
+    });
+  </script>
+  {% endif %}
+</body>
+</html>

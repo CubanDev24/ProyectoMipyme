@@ -409,7 +409,11 @@
         <div class="w-10 h-10 rounded-full bg-emerald-500/15 border-2 border-emerald-500 flex items-center justify-center text-emerald-400" aria-hidden="true"><i class="fa-solid fa-user-shield"></i></div>
         <div><p class="text-sm font-semibold text-white leading-tight">{{ request.user.get_full_name|default:request.user.username }}</p><p class="text-xs text-emerald-400 font-medium">{{ request.user.get_role_display }} &bull; Activo</p></div>
       </div>
+      {% if request.user.role == 'directivo' %}
+      {% include "usuarios/_directivo_sidebar_nav.html" with seccion_activa="reportes" %}
+      {% else %}
       {% include "usuarios/_admin_sidebar_nav.html" with seccion_activa="reportes" %}
+      {% endif %}
     </div>
     <div class="p-3 border-t border-slate-800/80"><a href="{% url 'usuarios:logout' %}" class="w-full flex items-center justify-center lg:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-rose-400 hover:bg-rose-500/10 transition-all"><i class="fa-solid fa-right-from-bracket text-base" aria-hidden="true"></i><span class="hidden lg:inline">Cerrar sesión</span></a></div>
   </aside>

@@ -7,6 +7,7 @@ from .models import Categoria, Plato
 from carta.qr import generar_qr_sistema, generar_qr_wifi
 from inventario.models import Guarnicion, GuarnicionRecetaItem, Insumo, RecetaItem
 from pedidos.models import Mesa
+from usuarios.models import Usuario
 
 
 class WifiQrTests(TestCase):
@@ -41,6 +42,38 @@ class WifiQrTests(TestCase):
 
 
 class CartaQrTests(TestCase):
+    def test_carta_directivo_muestra_solo_productos_publicados_sin_pedidos(self):
+        directivo = Usuario.objects.create_user(
+            username='presidencia', password='presidencia', role='directivo',
+        )
+        categoria = Categoria.objects.create(nombre='Platos')
+        insumo = Insumo.objects.create(nombre='Ingrediente carta directivo', stock_actual='5')
+        publicado = Plato.objects.create(
+            categoria=categoria,
+            nombre='Plato publicado directivo',
+            precio='20.00',
+            disponible=True,
+        )
+        RecetaItem.objects.create(plato=publicado, insumo=insumo, cantidad='1')
+        no_publicado = Plato.objects.create(
+            categoria=categoria,
+            nombre='Plato no publicado directivo',
+            precio='30.00',
+            disponible=False,
+        )
+        RecetaItem.objects.create(plato=no_publicado, insumo=insumo, cantidad='1')
+        self.client.force_login(directivo)
+
+        response = self.client.get(reverse('carta:directivo'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, publicado.nombre)
+        self.assertNotContains(response, no_publicado.nombre)
+        self.assertContains(response, 'directivo-menu-image-frame')
+        self.assertContains(response, 'object-fit: contain;')
+        self.assertNotContains(response, 'agregar(')
+        self.assertNotContains(response, 'crear_pedido')
+
     def test_public_menu_filters_and_displays_available_guarniciones(self):
         mesa = Mesa.objects.create(numero=2, activa=True, abierta=True)
         categoria = Categoria.objects.create(nombre='Platos')

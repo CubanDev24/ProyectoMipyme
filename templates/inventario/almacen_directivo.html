@@ -1,0 +1,52 @@
+{% extends "inventario/almacen_base.html" %}
+{% load l10n %}
+{% block title %}Existencias de almacén - GourmetControl{% endblock %}
+{% block header_title %}Existencias de almacén{% endblock %}
+{% block page_kicker %}Consulta estratégica{% endblock %}
+{% block page_heading %}Existencias de almacén{% endblock %}
+{% block page_description %}Inventario de Cocina y Restaurante en una sola lista. Vista de consulta, sin operaciones de almacén.{% endblock %}
+{% block page_content %}
+<section class="admin-card inventario-panel inventory-entry-card" aria-labelledby="existencias-directivo-heading">
+  <div class="turn-card-heading">
+    <div class="turn-section-icon" aria-hidden="true"><i class="fa-solid fa-boxes-stacked"></i></div>
+    <div><p class="panel-kicker">Cocina y Restaurante</p><h2 id="existencias-directivo-heading">Existencias consolidadas</h2></div>
+    <span class="admin-section-count">{{ insumos.paginator.count }} productos</span>
+  </div>
+  <form method="get" action="{% url 'inventario:almacen' %}" class="inventario-toolbar">
+    <input type="hidden" name="vista" value="general">
+    <label class="inventario-search">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <span class="sr-only">Buscar producto</span>
+      <input type="search" name="producto" value="{{ producto_filtro }}" placeholder="Buscar producto">
+    </label>
+    <label class="sr-only" for="existencias-tipo-filter">Filtrar por área</label>
+    <select id="existencias-tipo-filter" name="tipo" class="admin-input">
+      <option value="">Cocina y Restaurante</option>
+      <option value="cocina" {% if tipo_filtro == 'cocina' %}selected{% endif %}>Cocina</option>
+      <option value="restaurante" {% if tipo_filtro == 'restaurante' %}selected{% endif %}>Restaurante</option>
+      <option value="sin_clasificar" {% if tipo_filtro == 'sin_clasificar' %}selected{% endif %}>Sin clasificar</option>
+    </select>
+    <button type="submit" class="btn btn-outline btn-sm">Buscar</button>
+  </form>
+  <div class="admin-table-wrap">
+    <table class="admin-table inventario-table">
+      <thead><tr><th>Producto</th><th>Área</th><th>Categoría</th><th>Unidad</th><th>Almacén central</th><th>Existencia local</th></tr></thead>
+      <tbody>
+        {% for insumo in insumos %}
+        <tr>
+          <td><strong>{{ insumo.nombre }}</strong></td>
+          <td>{{ insumo.get_tipo_inventario_display|default:"Sin clasificar" }}</td>
+          <td>{{ insumo.categoria_inventario.nombre|default:"Sin categoría" }}</td>
+          <td>{{ insumo.get_unidad_display }}</td>
+          <td><strong>{{ insumo.stock_almacen|unlocalize }}</strong> <small>{{ insumo.unidad }}</small></td>
+          <td><strong>{{ insumo.stock_actual|unlocalize }}</strong> <small>{{ insumo.unidad }}</small></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="admin-empty">No hay existencias que coincidan con estos filtros.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'includes/pagination.html' with page_obj=insumos page_parameter='page' pagination_query=pagination_query pagination_anchor='' %}
+</section>
+{% endblock %}

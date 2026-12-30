@@ -17,6 +17,8 @@ class Usuario(AbstractUser):
         ('cocina', 'Cocina'),
         ('mesera', 'Mesera'),
         ('cajera', 'Cajera'),
+        ('almacen', 'Almacén'),
+        ('directivo', 'Directivo'),
     ]
 
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='administrador')
@@ -47,6 +49,14 @@ class Usuario(AbstractUser):
     @property
     def es_cajera(self):
         return self.role == 'cajera'
+
+    @property
+    def es_almacen(self):
+        return self.role == 'almacen'
+
+    @property
+    def es_directivo(self):
+        return self.role == 'directivo'
     
 
 class ConfiguracionWifi(models.Model):
@@ -257,6 +267,8 @@ def mesas_del_turno(turno=None):
 
 def registrar_inicio_turno(usuario):
     if usuario is None or not getattr(usuario, 'is_authenticated', False):
+        return None
+    if getattr(usuario, 'role', None) in ('almacen', 'directivo'):
         return None
 
     turno = get_turno_abierto()

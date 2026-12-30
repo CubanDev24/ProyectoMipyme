@@ -34,7 +34,7 @@ class InventarioFlowTests(TestCase):
         self.assertContains(response, 'Reportes')
         self.assertContains(response, 'id="nav-wifi"')
 
-    def test_cashier_can_open_menu_and_inventory_entry(self):
+    def test_cashier_can_open_menu_but_cannot_manage_warehouse_inventory(self):
         cajera = get_user_model().objects.create_user(
             username='cajera_menu', password='123456', role='cajera'
         )
@@ -43,10 +43,206 @@ class InventarioFlowTests(TestCase):
         respuesta_carta = self.client.get(reverse('inventario:carta_cajera'))
         self.assertEqual(respuesta_carta.status_code, 200)
         self.assertContains(respuesta_carta, 'Gestión de Carta')
+        self.assertNotContains(respuesta_carta, f'href="{reverse("inventario:almacen")}"')
 
-        respuesta_almacen = self.client.get(reverse('inventario:entrada_almacen_cajera'))
-        self.assertEqual(respuesta_almacen.status_code, 200)
-        self.assertContains(respuesta_almacen, 'Entrada al almacén')
+        respuesta_almacen = self.client.get(reverse('inventario:almacen'))
+        self.assertEqual(respuesta_almacen.status_code, 302)
+
+    def test_warehouse_can_receive_and_transfer_inventory_atomically(self):
+        self.insumo_1.tipo_inventario = 'cocina'
+        self.insumo_1.save(update_fields=['tipo_inventario'])
+        almacen = get_user_model().objects.create_user(
+            username='almacen', password='123456', role='almacen'
+        )
+        self.client.force_login(almacen)
+
+        response = self.client.get(reverse('inventario:almacen'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Almacén central')
+        self.assertContains(response, 'Traspaso al destino')
+
+        recepcion = self.client.post(reverse('inventario:almacen'), {
+            'insumo_id': self.insumo_1.pk,
+            'operacion': 'recepcion',
+            'solicitud_id': '00000000-0000-0000-0000-000000000001',
+            'cantidad': '10.500',
+            'motivo': 'Factura 123',
+        })
+        self.assertRedirects(
+            recepcion,
+            f'{reverse("inventario:almacen")}?vista=cocina',
+        )
+        self.insumo_1.refresh_from_db()
+        self.assertEqual(self.insumo_1.stock_almacen, Decimal('10.500'))
+        self.assertEqual(self.insumo_1.stock_actual, Decimal('10'))
+        movimiento_recepcion = MovimientoInventario.objects.get(
+            insumo=self.insumo_1,
+            transferencia_id__isnull=True,
+        )
+        self.assertEqual(movimiento_recepcion.tipo, 'entrada')
+        self.assertEqual(movimiento_recepcion.ubicacion, 'almacen')
+        self.assertEqual(movimiento_recepcion.stock_anterior, Decimal('0'))
+        self.assertEqual(movimiento_recepcion.stock_posterior, Decimal('10.500'))
+        self.assertEqual(movimiento_recepcion.usuario, almacen)
+
+        traspaso = self.client.post(reverse('inventario:almacen'), {
+            'insumo_id': self.insumo_1.pk,
+            'operacion': 'traspaso',
+            'solicitud_id': '00000000-0000-0000-0000-000000000002',
+            'cantidad': '6.250',
+            'motivo': 'Reposición diaria',
+        })
+        self.assertRedirects(
+            traspaso,
+            f'{reverse("inventario:almacen")}?vista=cocina',
+        )
+        self.insumo_1.refresh_from_db()
+        self.assertEqual(self.insumo_1.stock_almacen, Decimal('4.250'))
+        self.assertEqual(self.insumo_1.stock_actual, Decimal('16.250'))
+
+        movimientos_traspaso = list(
+            MovimientoInventario.objects.filter(
+                insumo=self.insumo_1,
+                transferencia_id__isnull=False,
+            ).order_by('ubicacion')
+        )
+        self.assertEqual(len(movimientos_traspaso), 2)
+        self.assertEqual(
+            {movimiento.ubicacion for movimiento in movimientos_traspaso},
+            {'almacen', 'local'},
+        )
+        self.assertEqual(
+            movimientos_traspaso[0].transferencia_id,
+            movimientos_traspaso[1].transferencia_id,
+        )
+        movimiento_almacen = next(
+            movimiento for movimiento in movimientos_traspaso
+            if movimiento.ubicacion == 'almacen'
+        )
+        movimiento_local = next(
+            movimiento for movimiento in movimientos_traspaso
+            if movimiento.ubicacion == 'local'
+        )
+        self.assertEqual(movimiento_almacen.stock_anterior, Decimal('10.500'))
+        self.assertEqual(movimiento_almacen.stock_posterior, Decimal('4.250'))
+        self.assertEqual(movimiento_local.stock_anterior, Decimal('10'))
+        self.assertEqual(movimiento_local.stock_posterior, Decimal('16.250'))
+        self.assertEqual(movimiento_almacen.usuario, almacen)
+
+        movimientos_antes_duplicado = MovimientoInventario.objects.count()
+        respuesta_duplicada = self.client.post(reverse('inventario:almacen'), {
+            'insumo_id': self.insumo_1.pk,
+            'operacion': 'traspaso',
+            'solicitud_id': '00000000-0000-0000-0000-000000000002',
+            'cantidad': '6.250',
+            'motivo': 'Reposición diaria',
+        }, follow=True)
+        self.assertContains(
+            respuesta_duplicada,
+            'Esta operación ya se había procesado y no se volvió a registrar.',
+        )
+        self.insumo_1.refresh_from_db()
+        self.assertEqual(self.insumo_1.stock_almacen, Decimal('4.250'))
+        self.assertEqual(self.insumo_1.stock_actual, Decimal('16.250'))
+        self.assertEqual(
+            MovimientoInventario.objects.count(),
+            movimientos_antes_duplicado,
+        )
+
+        movimientos_antes = MovimientoInventario.objects.count()
+        response_sin_stock = self.client.post(reverse('inventario:almacen'), {
+            'insumo_id': self.insumo_1.pk,
+            'operacion': 'traspaso',
+            'solicitud_id': '00000000-0000-0000-0000-000000000003',
+            'cantidad': '5',
+        }, follow=True)
+        self.assertContains(response_sin_stock, 'No hay existencia suficiente en Almacén')
+        self.insumo_1.refresh_from_db()
+        self.assertEqual(self.insumo_1.stock_almacen, Decimal('4.250'))
+        self.assertEqual(self.insumo_1.stock_actual, Decimal('16.250'))
+        self.assertEqual(MovimientoInventario.objects.count(), movimientos_antes)
+
+    def test_cashier_cannot_register_a_warehouse_receipt(self):
+        cajera = get_user_model().objects.create_user(
+            username='cajera_sin_almacen', password='123456', role='cajera'
+        )
+        self.client.force_login(cajera)
+
+        response = self.client.post(reverse('inventario:almacen'), {
+            'insumo_id': self.insumo_1.pk,
+            'operacion': 'recepcion',
+            'cantidad': '5',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.insumo_1.refresh_from_db()
+        self.assertEqual(self.insumo_1.stock_almacen, Decimal('0'))
+        self.assertEqual(self.insumo_1.stock_actual, Decimal('10'))
+
+    def test_warehouse_sidebar_tabs_show_only_the_selected_inventory_or_history(self):
+        almacen = get_user_model().objects.create_user(
+            username='almacen_pestanas', password='123456', role='almacen'
+        )
+        self.client.force_login(almacen)
+
+        response_restaurante = self.client.get(
+            reverse('inventario:almacen'),
+            {'vista': 'restaurante'},
+        )
+        self.assertEqual(response_restaurante.context['vista_activa'], 'restaurante')
+        self.assertTemplateUsed(
+            response_restaurante,
+            'inventario/almacen_restaurante.html',
+        )
+        html_restaurante = response_restaurante.content.decode()
+        self.assertIn('?vista=cocina"', html_restaurante)
+        self.assertIn('?vista=restaurante"', html_restaurante)
+        self.assertIn('?vista=historial"', html_restaurante)
+        self.assertIn('name="vista" value="restaurante"', html_restaurante)
+        self.assertIn(
+            'id="inventario-restaurante" aria-labelledby="inventario-restaurante-heading"',
+            html_restaurante,
+        )
+        self.assertNotIn('id="inventario-cocina"', html_restaurante)
+
+        response_historial = self.client.get(
+            reverse('inventario:almacen'),
+            {'vista': 'historial'},
+        )
+        self.assertEqual(response_historial.context['vista_activa'], 'historial')
+        self.assertTemplateUsed(
+            response_historial,
+            'inventario/almacen_historial.html',
+        )
+        self.assertContains(response_historial, 'Historial de entradas')
+        self.assertNotContains(response_historial, 'id="inventario-cocina"')
+        self.assertNotContains(response_historial, 'id="inventario-restaurante"')
+        self.assertNotContains(
+            response_historial,
+            'id="movimientos-almacen" aria-labelledby="movimientos-almacen-heading" hidden',
+        )
+
+    def test_admin_can_view_warehouse_balances_but_cannot_receive_stock_there(self):
+        self.insumo_1.tipo_inventario = 'restaurante'
+        self.insumo_1.save(update_fields=['tipo_inventario'])
+
+        response = self.client.get(reverse('inventario:almacen'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Almacén central')
+        self.assertContains(response, 'Almacén central</th>')
+        self.assertNotContains(response, 'Recepción al almacén</th>')
+
+        response_post = self.client.post(reverse('inventario:almacen'), {
+            'insumo_id': self.insumo_1.pk,
+            'operacion': 'recepcion',
+            'cantidad': '5',
+        }, follow=True)
+
+        self.assertContains(response_post, 'Solo Almacén puede registrar recepciones y traspasos.')
+        self.insumo_1.refresh_from_db()
+        self.assertEqual(self.insumo_1.stock_almacen, Decimal('0'))
+        self.assertEqual(self.insumo_1.stock_actual, Decimal('10'))
 
     def test_cashier_can_update_prices_from_her_menu_section(self):
         cajera = get_user_model().objects.create_user(
@@ -666,7 +862,7 @@ class InventarioFlowTests(TestCase):
         self.assertEqual(insumo.costo, 0)
         self.assertEqual(insumo.stock_maximo, 0)
         movimiento = MovimientoInventario.objects.get(insumo=insumo)
-        self.assertEqual(movimiento.tipo, 'entrada')
+        self.assertEqual(movimiento.tipo, 'ajuste')
         self.assertEqual(movimiento.cantidad, 20)
         self.assertEqual(movimiento.stock_anterior, 0)
         self.assertEqual(movimiento.stock_posterior, 20)
@@ -859,7 +1055,8 @@ class InventarioFlowTests(TestCase):
         self.insumo_1.refresh_from_db()
         self.assertEqual(self.insumo_1.stock_actual, 14.50)
         movimiento = MovimientoInventario.objects.get(insumo=self.insumo_1)
-        self.assertEqual(movimiento.motivo, 'Compra semanal')
+        self.assertEqual(movimiento.tipo, 'ajuste')
+        self.assertEqual(movimiento.motivo, 'Corrección administrativa (+): Compra semanal')
         self.assertEqual(movimiento.stock_anterior, 10)
         self.assertEqual(movimiento.stock_posterior, 14.50)
 

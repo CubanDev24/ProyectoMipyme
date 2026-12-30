@@ -40,8 +40,11 @@ ROLE_HOME = {
     'cocina': 'pedidos:cocina',
     'mesera': 'pedidos:mesera',
     'cajera': 'pedidos:caja',
+    'almacen': 'inventario:almacen',
+    'directivo': 'usuarios:reportes',
 }
 ROLES_CON_ACCESO_FINANCIERO = {'administrador', 'cajera'}
+ROLES_CONSULTA_FINANCIERA = ROLES_CON_ACCESO_FINANCIERO | {'directivo'}
 
 
 @never_cache
@@ -87,7 +90,7 @@ def login_view(request):
 
     login(request, user)
     turno = get_turno_abierto()
-    if turno:
+    if turno and user.role not in ('almacen', 'directivo'):
         turno.usuarios.add(user)
         user.ultimo_login_turno = timezone.now()
         user.save(update_fields=['ultimo_login_turno'])
@@ -97,7 +100,7 @@ def login_view(request):
 @login_required
 def dashboard(request):
     hoy = timezone.localdate()
-    puede_ver_datos_financieros = request.user.role in ROLES_CON_ACCESO_FINANCIERO
+    puede_ver_datos_financieros = request.user.role in ROLES_CONSULTA_FINANCIERA
     turno = get_turno_abierto()
     turno_anterior = None
     turno_abierto_pendiente = None
@@ -161,6 +164,7 @@ def dashboard(request):
         'resumen_turno_anterior': turno_anterior.resumen_financiero if turno_anterior and puede_ver_datos_financieros else None,
         'resumen_turno': turno.resumen_financiero if turno and puede_ver_datos_financieros else None,
         'puede_ver_datos_financieros': puede_ver_datos_financieros,
+        'puede_editar_ipv': request.user.role in ROLES_CON_ACCESO_FINANCIERO,
         'turno_abierto_pendiente': turno_abierto_pendiente,
         'turno_requiere_confirmacion': turno_requiere_confirmacion,
         'mesas_admin': mesas_admin,
@@ -486,7 +490,7 @@ def registrar_merma_ipv_view(request, producto_turno_id):
 
 @login_required
 def inventario_ventas_turno(request):
-    if request.user.role not in ROLES_CON_ACCESO_FINANCIERO:
+    if request.user.role not in ROLES_CONSULTA_FINANCIERA:
         return JsonResponse({'error': 'Sin permiso'}, status=403)
 
     turno = get_turno_abierto()
@@ -755,8 +759,8 @@ def cerrar_turno_view(request):
 
 @login_required
 def historial_turnos_view(request):
-    if request.user.role not in ROLES_CON_ACCESO_FINANCIERO:
-        messages.error(request, 'Solo caja o el administrador pueden ver el historial de turnos.')
+    if request.user.role not in ROLES_CONSULTA_FINANCIERA:
+        messages.error(request, 'Solo caja, el administrador o un directivo pueden ver el historial de turnos.')
         return redirect('usuarios:dashboard')
 
     turnos = Turno.objects.filter(estado='cerrado').prefetch_related('usuarios').order_by('-cierre', '-fecha')
@@ -861,8 +865,8 @@ def historial_turnos_view(request):
 
 @login_required
 def reportes_view(request):
-    if request.user.role != 'administrador':
-        messages.error(request, 'Solo el administrador puede consultar los reportes.')
+    if request.user.role not in ('administrador', 'directivo'):
+        messages.error(request, 'Solo el administrador o un directivo pueden consultar los reportes.')
         return redirect('usuarios:dashboard')
 
     hoy = timezone.localdate()
@@ -1086,13 +1090,16 @@ def reportes_view(request):
 
 @login_required
 def historial_turno_detalle_view(request, turno_id):
-    if request.user.role not in ROLES_CON_ACCESO_FINANCIERO:
-        messages.error(request, 'Solo caja o el administrador pueden ver el detalle del turno actual.')
+    if request.user.role not in ROLES_CONSULTA_FINANCIERA:
+        messages.error(request, 'Solo caja, el administrador o un directivo pueden ver el detalle del turno.')
         return redirect('usuarios:dashboard')
 
     turno = get_object_or_404(Turno.objects.prefetch_related('usuarios'), pk=turno_id)
     data = turno.resumen_financiero
-    datos_ipv = _datos_ipv_turno(turno)
+    datos_ipv = _datos_ipv_turno(
+        turno,
+        sincronizar=request.user.role != 'directivo',
+    )
     data['fondo_inicial_cup'] = turno.fondo_inicial_cup
     data['efectivo_esperado_cup'] = Decimal(datos_ipv['efectivo_final_cup'])
     context = {
@@ -1109,15 +1116,18 @@ def ipv_turno(request, turno_id):
     Devuelve el inventario perpetuo de ventas (IPV) de un turno concreto.
     Funciona tanto para turnos cerrados (histórico) como para el turno abierto (tiempo real).
     """
-    if request.user.role not in ROLES_CON_ACCESO_FINANCIERO:
+    if request.user.role not in ROLES_CONSULTA_FINANCIERA:
         return JsonResponse({'error': 'Sin permiso'}, status=403)
 
     turno = get_object_or_404(Turno, pk=turno_id)
-    return JsonResponse(_datos_ipv_turno(turno))
+    return JsonResponse(_datos_ipv_turno(
+        turno,
+        sincronizar=request.user.role != 'directivo',
+    ))
 
 
-def _datos_ipv_turno(turno):
-    if turno.estado == 'abierto':
+def _datos_ipv_turno(turno, sincronizar=True):
+    if turno.estado == 'abierto' and sincronizar:
         _sincronizar_productos_ipv_turno(turno)
     cierre = turno.cierre if turno.estado == 'cerrado' and turno.cierre else timezone.now()
     registros_query = ProductoIPVTurno.objects.filter(turno=turno)
@@ -1208,11 +1218,14 @@ IPV_COLUMNAS = (
 
 @login_required
 def ipv_turno_pdf(request, turno_id):
-    if request.user.role not in ROLES_CON_ACCESO_FINANCIERO:
+    if request.user.role not in ROLES_CONSULTA_FINANCIERA:
         return JsonResponse({'error': 'Sin permiso'}, status=403)
 
     turno = get_object_or_404(Turno, pk=turno_id)
-    datos = _datos_ipv_turno(turno)
+    datos = _datos_ipv_turno(
+        turno,
+        sincronizar=request.user.role != 'directivo',
+    )
     buffer = BytesIO()
     pagina = landscape(A4)
     documento = SimpleDocTemplate(
@@ -1354,11 +1367,14 @@ def ipv_turno_pdf(request, turno_id):
 
 @login_required
 def ipv_turno_excel(request, turno_id):
-    if request.user.role not in ROLES_CON_ACCESO_FINANCIERO:
+    if request.user.role not in ROLES_CONSULTA_FINANCIERA:
         return JsonResponse({'error': 'Sin permiso'}, status=403)
 
     turno = get_object_or_404(Turno, pk=turno_id)
-    datos = _datos_ipv_turno(turno)
+    datos = _datos_ipv_turno(
+        turno,
+        sincronizar=request.user.role != 'directivo',
+    )
     libro = Workbook()
     hoja = libro.active
     hoja.title = 'IPV'

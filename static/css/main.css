@@ -1136,3 +1136,7 @@ img[alt^="Código QR de la mesa"]{display:block;max-width:min(320px,100%);margin
   .turn-page-heading+.admin-grid>.admin-card .turn-metric-grid>div{min-height:72px;padding:.7rem;border-radius:12px}
   .turn-page-heading+.admin-grid>.admin-card .turn-metric-grid strong{font-size:.9rem}
 }
+.inventory-entry-sections{display:flex;flex-direction:column;gap:2rem}
+.inventory-entry-card{min-width:0;margin:0}
+.warehouse-action-form{display:grid;grid-template-columns:minmax(110px,1fr);gap:.4rem;min-width:150px}
+.warehouse-action-form .admin-input-inline{width:100%;min-width:0}

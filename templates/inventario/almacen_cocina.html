@@ -1,0 +1,8 @@
+{% extends "inventario/almacen_base.html" %}
+{% block title %}Inventario de Cocina - Almacén central{% endblock %}
+{% block header_title %}Inventario de Cocina{% endblock %}
+{% block page_heading %}Inventario de Cocina{% endblock %}
+{% block page_description %}Consulta el saldo central y local, registra recepciones y traspasa productos desde Almacén a Cocina.{% endblock %}
+{% block page_content %}
+{% include "inventario/_almacen_inventario_tabla.html" with inventario=inventario_activo %}
+{% endblock %}

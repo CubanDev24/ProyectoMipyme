@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
-from django.core.exceptions import ObjectDoesNotExist
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db.models import Prefetch
 from django.http import Http404
 from django.shortcuts import render
@@ -78,4 +79,29 @@ def carta_cliente(request, mesa_id):
         'guarniciones': guarniciones,
         'mesa_id': mesa_id,
         'mesa_etiqueta': mesa.etiqueta if mesa else f'Mesa {mesa_id}',
+    })
+
+
+@login_required
+def carta_directivo(request):
+    if request.user.role != 'directivo':
+        raise PermissionDenied
+
+    platos = Plato.objects.filter(
+        disponible=True,
+        receta__isnull=False,
+    ).exclude(
+        receta__insumo__stock_actual__lte=0,
+    ).distinct().select_related('categoria')
+    guarniciones = Guarnicion.objects.filter(
+        activa=True,
+        receta__isnull=False,
+    ).exclude(
+        receta__insumo__activo=False,
+    ).exclude(
+        receta__insumo__stock_actual__lte=0,
+    ).distinct()
+    return render(request, 'carta/carta_directivo.html', {
+        'platos': platos,
+        'guarniciones': guarniciones,
     })
